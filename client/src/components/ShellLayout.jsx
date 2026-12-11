@@ -35,14 +35,14 @@ const CITIZEN_NAV = [
 ];
 
 const OFFICIAL_NAV = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'manage', label: 'Manage Complaints', icon: ListChecks },
-  { id: 'map', label: 'Map & Analytics', icon: MapPin, stage3: true },
-  { id: 'hotspots', label: 'Hotspot Analysis', icon: Flame, stage3: true },
-  { id: 'departments', label: 'Departments', icon: Building2, stage3: true },
-  { id: 'users', label: 'Users', icon: Users, stage3: true },
-  { id: 'reports', label: 'Reports', icon: FileBarChart2, stage3: true },
-  { id: 'settings', label: 'Settings', icon: Settings, stage3: true },
+  { id: 'dashboard', path: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'manage', path: '/admin/complaints', label: 'Manage Complaints', icon: ListChecks },
+  { id: 'map', path: '/admin/map-analytics', label: 'Map & Analytics', icon: MapPin },
+  { id: 'hotspots', path: '/admin/hotspots', label: 'Hotspot Analysis', icon: Flame },
+  { id: 'departments', path: '/admin/departments', label: 'Departments', icon: Building2 },
+  { id: 'users', path: '/admin/users', label: 'Users', icon: Users },
+  { id: 'reports', path: '/admin/reports', label: 'Reports', icon: FileBarChart2 },
+  { id: 'settings', path: '/admin/settings', label: 'Settings', icon: Settings },
 ];
 
 export default function ShellLayout({
@@ -88,12 +88,10 @@ export default function ShellLayout({
   }, [isOfficial, token, propUnreadCount, location.pathname]);
 
   function handleNavClick(item) {
-    if (isOfficial) {
-      if (!item.stage3) onSelectTab?.(item.id);
-      return;
-    }
     if (item.path) {
       navigate(item.path);
+    } else {
+      onSelectTab?.(item.id);
     }
   }
 
@@ -111,22 +109,18 @@ export default function ShellLayout({
           <nav className="px-3 py-4 space-y-1">
             {navItems.map((item) => {
               const Icon = item.icon;
-              const isActive = isOfficial
-                ? activeTab === item.id
-                : location.pathname === item.path;
-              const disabled = isOfficial && item.stage3;
+              const isActive = item.path
+                ? location.pathname === item.path
+                : activeTab === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  disabled={disabled}
                   onClick={() => handleNavClick(item)}
-                  title={disabled ? 'Coming in Stage 3' : item.label}
+                  title={item.label}
                   className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
                     isActive
                       ? 'bg-[#0f7686] text-white shadow-sm'
-                      : disabled
-                      ? 'text-teal-100/45 cursor-not-allowed'
                       : 'text-teal-100/85 hover:bg-[#083844] hover:text-white'
                   }`}
                 >
@@ -137,11 +131,6 @@ export default function ShellLayout({
                   {item.id === 'notifications' && unreadCount > 0 && (
                     <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-500 text-white">
                       {unreadCount}
-                    </span>
-                  )}
-                  {disabled && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-teal-200">
-                      Soon
                     </span>
                   )}
                 </button>
@@ -272,26 +261,24 @@ export default function ShellLayout({
           </div>
         </header>
 
-        {/* Mobile Citizen Nav Bar */}
-        {!isOfficial && (
-          <div className="lg:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center gap-1.5 overflow-x-auto">
-            {CITIZEN_NAV.map((item) => {
-              const active = location.pathname === item.path;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigate(item.path)}
-                  className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium ${
-                    active ? 'bg-[#0f7686] text-white' : 'bg-slate-100 text-slate-600'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        {/* Mobile Nav Bar */}
+        <div className="lg:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center gap-1.5 overflow-x-auto">
+          {navItems.map((item) => {
+            const active = location.pathname === item.path;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNavClick(item)}
+                className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium ${
+                  active ? 'bg-[#0f7686] text-white' : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
 
         {/* Render Cold-Start Wake-Up Banner */}
         {coldStarting && (

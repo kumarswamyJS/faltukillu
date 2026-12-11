@@ -2,13 +2,19 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import LoginPage from './pages/LoginPage';
-import OfficialDashboard from './pages/OfficialDashboard';
 import CitizenOverviewPage from './pages/citizen/CitizenOverviewPage';
 import CitizenReportPage from './pages/citizen/CitizenReportPage';
 import CitizenComplaintsPage from './pages/citizen/CitizenComplaintsPage';
 import CitizenAnalyticsPage from './pages/citizen/CitizenAnalyticsPage';
 import CitizenNotificationsPage from './pages/citizen/CitizenNotificationsPage';
 import CitizenProfilePage from './pages/citizen/CitizenProfilePage';
+import AdminOverviewPage from './pages/admin/AdminOverviewPage';
+import AdminComplaintsPage from './pages/admin/AdminComplaintsPage';
+import AdminMapHotspotsPage from './pages/admin/AdminMapHotspotsPage';
+import AdminDepartmentsPage from './pages/admin/AdminDepartmentsPage';
+import AdminUsersPage from './pages/admin/AdminUsersPage';
+import AdminReportsPage from './pages/admin/AdminReportsPage';
+import AdminSettingsPage from './pages/admin/AdminSettingsPage';
 
 function AppRoutes() {
   const { user, loading } = useAuth();
@@ -33,8 +39,21 @@ function AppRoutes() {
   if (user.role === 'official') {
     return (
       <Routes>
-        <Route path="/" element={<OfficialDashboard />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="/admin/dashboard" element={<AdminOverviewPage />} />
+        <Route path="/admin/complaints" element={<AdminComplaintsPage />} />
+        <Route
+          path="/admin/map-analytics"
+          element={<AdminMapHotspotsPage title="Map & Analytics" />}
+        />
+        <Route
+          path="/admin/hotspots"
+          element={<AdminMapHotspotsPage title="Hotspot Analysis" />}
+        />
+        <Route path="/admin/departments" element={<AdminDepartmentsPage />} />
+        <Route path="/admin/users" element={<AdminUsersPage />} />
+        <Route path="/admin/reports" element={<AdminReportsPage />} />
+        <Route path="/admin/settings" element={<AdminSettingsPage />} />
+        <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
       </Routes>
     );
   }
