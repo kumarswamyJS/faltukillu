@@ -215,6 +215,7 @@ export default function AdminComplaintsPage() {
         <ComplaintDetailModal
           clusterId={detailClusterId}
           onClose={() => setDetailClusterId(null)}
+          onUpdated={loadComplaints}
         />
       )}
     </ShellLayout>

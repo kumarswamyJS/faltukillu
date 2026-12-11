@@ -79,28 +79,25 @@ export default function AdminOverviewPage() {
   const [loading, setLoading] = useState(true);
   const [detailClusterId, setDetailClusterId] = useState(null);
 
-  useEffect(() => {
+  async function loadAdminData() {
     if (!token) return;
-    let active = true;
     setLoading(true);
+    try {
+      const [summaryRes, complaintsRes] = await Promise.all([
+        apiFetch('/api/dashboard/admin-summary', { token }),
+        apiFetch('/api/complaints', { token }),
+      ]);
+      setSummary(summaryRes);
+      setComplaints(complaintsRes.complaints || []);
+    } catch (err) {
+      console.error('Admin dashboard load error:', err);
+    } finally {
+      setLoading(false);
+    }
+  }
 
-    Promise.all([
-      apiFetch('/api/dashboard/admin-summary', { token }),
-      apiFetch('/api/complaints', { token }),
-    ])
-      .then(([summaryRes, complaintsRes]) => {
-        if (!active) return;
-        setSummary(summaryRes);
-        setComplaints(complaintsRes.complaints || []);
-      })
-      .catch((err) => console.error('Admin dashboard load error:', err))
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
+  useEffect(() => {
+    loadAdminData();
   }, [token]);
 
   const filteredComplaints = useMemo(() => {
@@ -506,6 +503,7 @@ export default function AdminOverviewPage() {
         <ComplaintDetailModal
           clusterId={detailClusterId}
           onClose={() => setDetailClusterId(null)}
+          onUpdated={loadAdminData}
         />
       )}
     </ShellLayout>

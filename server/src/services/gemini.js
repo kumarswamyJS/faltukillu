@@ -106,3 +106,73 @@ export async function analyzeComplaint({ description, imageBuffer, mimeType, are
   parsed.severity_score = Math.max(1, Math.min(10, Number(parsed.severity_score) || 5));
   return parsed;
 }
+
+const duplicateCheckSchema = {
+  type: Type.OBJECT,
+  properties: {
+    is_duplicate: {
+      type: Type.BOOLEAN,
+      description: 'True if the new complaint describes the exact same physical civic issue as one of the candidate clusters.',
+    },
+    matched_cluster_id: {
+      type: Type.STRING,
+      nullable: true,
+      description: 'UUID of the matching candidate cluster, or null if not a duplicate.',
+    },
+    confidence: {
+      type: Type.NUMBER,
+      description: 'Confidence score between 0 and 1.',
+    },
+    reason: {
+      type: Type.STRING,
+      description: 'Short explanation of why it matches or does not match.',
+    },
+  },
+  required: ['is_duplicate', 'matched_cluster_id', 'confidence', 'reason'],
+};
+
+export async function verifyDuplicateIssue({ newDescription, newSummary, candidateClusters }) {
+  if (!ai) {
+    throw new Error('GEMINI_API_KEY is not configured on the server.');
+  }
+  if (!candidateClusters?.length) {
+    return { is_duplicate: false, matched_cluster_id: null, confidence: 0, reason: 'No nearby candidates.' };
+  }
+
+  const candidateList = candidateClusters
+    .map(
+      (c) =>
+        `- id: "${c.id}", ticket: "${c.ticket_code}", area: "${c.area_name}", distance_m: ${Math.round(
+          c.distanceMeters
+        )}, summary: "${c.ai_summary}"`
+    )
+    .join('\n');
+
+  const prompt = [
+    'You are deduplicating civic complaints for Davangere Municipal Corporation.',
+    'Compare the NEW complaint against the NEARBY open complaints in the same category (within 100 meters).',
+    'Return is_duplicate=true ONLY if they clearly refer to the exact same physical problem at the same spot.',
+    '',
+    `NEW COMPLAINT SUMMARY: ${newSummary}`,
+    `NEW COMPLAINT DESCRIPTION: ${newDescription}`,
+    '',
+    'NEARBY CANDIDATE CLUSTERS:',
+    candidateList,
+  ].join('\n');
+
+  const response = await ai.models.generateContent({
+    model: env.GEMINI_MODEL,
+    contents: [{ text: prompt }],
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: duplicateCheckSchema,
+      temperature: 0.1,
+    },
+  });
+
+  const rawText = response.text;
+  if (!rawText) {
+    return { is_duplicate: false, matched_cluster_id: null, confidence: 0, reason: 'Empty AI response.' };
+  }
+  return JSON.parse(rawText);
+}

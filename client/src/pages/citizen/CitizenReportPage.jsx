@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import ShellLayout from '../../components/ShellLayout';
 import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import { apiFetch } from '../../lib/api';
 import { compressImageFile } from '../../lib/imageCompression';
 
@@ -44,6 +45,7 @@ function RecenterMap({ position }) {
 
 export default function CitizenReportPage() {
   const { token } = useAuth();
+  const { showToast } = useToast();
   const [description, setDescription] = useState('');
   const [areaName, setAreaName] = useState('');
   const [position, setPosition] = useState(DAVANGERE_CENTER);
@@ -104,12 +106,21 @@ export default function CitizenReportPage() {
       });
 
       setAiResult(data);
+      if (data.is_duplicate_merged) {
+        showToast(
+          `Linked to existing issue #${data.cluster.ticket_code} (Total Reports: ${data.cluster.report_count})!`,
+          'info'
+        );
+      } else {
+        showToast(`Complaint #${data.cluster.ticket_code} submitted successfully!`, 'success');
+      }
       setDescription('');
       setAreaName('');
       setPhotoFile(null);
       setPhotoPreview('');
     } catch (err) {
       setSubmitError(err.message || 'Failed to submit complaint.');
+      showToast(err.message || 'Failed to submit complaint.', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -254,6 +265,14 @@ export default function CitizenReportPage() {
 
           {aiResult && (
             <div className="bg-white rounded-2xl border-2 border-[#0f7686]/30 shadow-sm p-5">
+              {aiResult.is_duplicate_merged && (
+                <div className="mb-3 rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-800 font-medium">
+                  Linked to Existing Active Issue (
+                  <strong className="font-mono">#{aiResult.cluster.ticket_code}</strong>) &mdash;
+                  Your report increased community priority (Total Reports:{' '}
+                  <strong>{aiResult.cluster.report_count}</strong>)!
+                </div>
+              )}
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2 text-[#0f7686] font-bold text-sm">
                   <Sparkles className="w-4 h-4" />

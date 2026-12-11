@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { supabaseAdmin } from '../config/supabase.js';
 import { requireCitizen, requireOfficial } from '../middleware/auth.js';
+import { withEffectivePriority } from '../utils/priority.js';
 
 const router = Router();
 
@@ -170,7 +171,7 @@ router.get('/admin-summary', requireOfficial, async (req, res, next) => {
     if (reportsRes.error) return res.status(500).json({ error: reportsRes.error.message });
     if (historyRes.error) return res.status(500).json({ error: historyRes.error.message });
 
-    const clusters = clustersRes.data || [];
+    const clusters = (clustersRes.data || []).map(withEffectivePriority);
     const reports = reportsRes.data || [];
     const history = historyRes.data || [];
 

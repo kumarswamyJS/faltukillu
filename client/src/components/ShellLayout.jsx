@@ -21,7 +21,7 @@ import {
   Leaf,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { apiFetch, subscribeColdStart } from '../lib/api';
+import { API_BASE_URL, subscribeColdStart } from '../lib/api';
 import { DavangereCrest } from './CivicArtwork';
 
 const CITIZEN_NAV = [
@@ -69,6 +69,24 @@ export default function ShellLayout({
     return unsub;
   }, []);
 
+  // Automatic /health retry while Render cold-start banner is visible
+  useEffect(() => {
+    if (!coldStarting) return;
+    let active = true;
+    const pingHealth = () => {
+      fetch(`${API_BASE_URL}/health`)
+        .then((res) => {
+          if (res.ok && active) setColdStarting(false);
+        })
+        .catch(() => {});
+    };
+    const interval = setInterval(pingHealth, 3500);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [coldStarting]);
+
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30000);
     return () => clearInterval(timer);
@@ -77,9 +95,12 @@ export default function ShellLayout({
   useEffect(() => {
     if (isOfficial || !token || propUnreadCount !== undefined) return;
     let active = true;
-    apiFetch('/api/notifications', { token })
+    fetch(`${API_BASE_URL}/api/notifications`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
       .then((res) => {
-        if (active) setFetchedUnread(res.unreadCount || 0);
+        if (active && res) setFetchedUnread(res.unreadCount || 0);
       })
       .catch(() => {});
     return () => {

@@ -13,19 +13,25 @@ export default function AdminMapHotspotsPage({ title = 'Map & Analytics' }) {
   const [loading, setLoading] = useState(true);
   const [detailClusterId, setDetailClusterId] = useState(null);
 
-  useEffect(() => {
+  async function loadMapData() {
     if (!token) return;
     setLoading(true);
-    Promise.all([
-      apiFetch('/api/complaints', { token }),
-      apiFetch('/api/dashboard/admin-summary', { token }),
-    ])
-      .then(([cRes, sRes]) => {
-        setComplaints(cRes.complaints || []);
-        setHotspots(sRes.topHotspots || []);
-      })
-      .catch((err) => console.error('Map/Hotspot load error:', err))
-      .finally(() => setLoading(false));
+    try {
+      const [cRes, sRes] = await Promise.all([
+        apiFetch('/api/complaints', { token }),
+        apiFetch('/api/dashboard/admin-summary', { token }),
+      ]);
+      setComplaints(cRes.complaints || []);
+      setHotspots(sRes.topHotspots || []);
+    } catch (err) {
+      console.error('Map/Hotspot load error:', err);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadMapData();
   }, [token]);
 
   return (
@@ -100,6 +106,7 @@ export default function AdminMapHotspotsPage({ title = 'Map & Analytics' }) {
         <ComplaintDetailModal
           clusterId={detailClusterId}
           onClose={() => setDetailClusterId(null)}
+          onUpdated={loadMapData}
         />
       )}
     </ShellLayout>

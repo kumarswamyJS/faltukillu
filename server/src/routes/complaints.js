@@ -1,9 +1,15 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { supabaseAdmin } from '../config/supabase.js';
-import { requireAnyAuth, requireCitizen } from '../middleware/auth.js';
-import { analyzeComplaint } from '../services/gemini.js';
-import { calculatePriorityScore, generateTicketCode } from '../utils/priority.js';
+import { requireAnyAuth, requireCitizen, requireOfficial } from '../middleware/auth.js';
+import { analyzeComplaint, verifyDuplicateIssue } from '../services/gemini.js';
+import {
+  calculateHaversineMeters,
+  calculatePriorityScore,
+  computePendingDays,
+  generateTicketCode,
+  withEffectivePriority,
+} from '../utils/priority.js';
 
 const router = Router();
 
@@ -86,6 +92,122 @@ router.post('/', requireCitizen, upload.single('photo'), async (req, res, next) 
       });
     }
 
+    const cleanArea = String(area_name || 'Davangere').trim() || 'Davangere';
+
+    // Geospatial + Semantic Duplicate Detection (<= 100 meters, same category, non-resolved)
+    const { data: openSameCategory } = await supabaseAdmin
+      .from('complaint_clusters')
+      .select('*')
+      .eq('category', analysis.category)
+      .neq('status', 'Resolved');
+
+    const nearbyCandidates = (openSameCategory || [])
+      .map((c) => ({
+        ...c,
+        distanceMeters: calculateHaversineMeters(lat, lng, c.latitude, c.longitude),
+      }))
+      .filter((c) => c.distanceMeters <= 100)
+      .sort((a, b) => a.distanceMeters - b.distanceMeters)
+      .slice(0, 5);
+
+    let duplicateDecision = { is_duplicate: false, matched_cluster_id: null, reason: '' };
+    if (nearbyCandidates.length > 0) {
+      try {
+        duplicateDecision = await verifyDuplicateIssue({
+          newDescription: String(description).trim(),
+          newSummary: analysis.ai_summary,
+          candidateClusters: nearbyCandidates,
+        });
+      } catch (dupErr) {
+        console.warn('[duplicate check fallback]', dupErr?.message);
+      }
+    }
+
+    const matchedCluster = duplicateDecision.is_duplicate
+      ? nearbyCandidates.find((c) => c.id === duplicateDecision.matched_cluster_id)
+      : null;
+
+    if (matchedCluster) {
+      const nextReportCount = (Number(matchedCluster.report_count) || 1) + 1;
+      const upgradedSeverityScore = Math.max(
+        Number(matchedCluster.severity_score) || 1,
+        analysis.severity_score
+      );
+      const upgradedSeverity =
+        upgradedSeverityScore >= 8
+          ? 'High'
+          : upgradedSeverityScore >= 5
+          ? 'Medium'
+          : 'Low';
+      const pendingDays = computePendingDays(matchedCluster.created_at);
+
+      const recalculated = calculatePriorityScore({
+        severityScore: upgradedSeverityScore,
+        locationSensitivity: matchedCluster.location_sensitivity,
+        reportCount: nextReportCount,
+        pendingDays,
+      });
+
+      const { data: updatedCluster, error: updateErr } = await supabaseAdmin
+        .from('complaint_clusters')
+        .update({
+          report_count: nextReportCount,
+          severity_score: upgradedSeverityScore,
+          severity: upgradedSeverity,
+          priority_score: recalculated.priorityScore,
+          urgency_tier: recalculated.urgencyTier,
+          estimated_resolution_days: recalculated.estimatedResolutionDays,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', matchedCluster.id)
+        .select()
+        .single();
+
+      if (updateErr) {
+        return res.status(500).json({ error: `Failed to merge duplicate cluster: ${updateErr.message}` });
+      }
+
+      const { data: mergedReport, error: mergedReportErr } = await supabaseAdmin
+        .from('citizen_reports')
+        .insert({
+          cluster_id: matchedCluster.id,
+          user_id: req.user.id,
+          user_email: req.user.email,
+          user_name: req.user.name,
+          description: String(description).trim(),
+          photo_url: finalPhotoUrl,
+          latitude: lat,
+          longitude: lng,
+        })
+        .select()
+        .single();
+
+      if (mergedReportErr) {
+        return res.status(500).json({ error: `Database error saving report: ${mergedReportErr.message}` });
+      }
+
+      await supabaseAdmin.from('cluster_status_history').insert({
+        cluster_id: matchedCluster.id,
+        status: matchedCluster.status,
+        note: `Duplicate report merged (Total reports: ${nextReportCount})`,
+        changed_by: req.user.name,
+      });
+
+      await supabaseAdmin.from('notifications').insert({
+        user_id: req.user.id,
+        cluster_id: matchedCluster.id,
+        message: `Your report was linked to existing complaint #${matchedCluster.ticket_code} (Total reports: ${nextReportCount}).`,
+      });
+
+      return res.status(200).json({
+        cluster: { ...updatedCluster, photo_url: finalPhotoUrl },
+        report: mergedReport,
+        analysis,
+        is_duplicate_merged: true,
+        duplicate_reason: duplicateDecision.reason,
+      });
+    }
+
     const { sensitivityBonus, priorityScore, urgencyTier, estimatedResolutionDays } =
       calculatePriorityScore({
         severityScore: analysis.severity_score,
@@ -95,7 +217,6 @@ router.post('/', requireCitizen, upload.single('photo'), async (req, res, next) 
       });
 
     const ticketCode = generateTicketCode();
-    const cleanArea = String(area_name || 'Davangere').trim() || 'Davangere';
 
     const { data: cluster, error: clusterError } = await supabaseAdmin
       .from('complaint_clusters')
@@ -160,6 +281,7 @@ router.post('/', requireCitizen, upload.single('photo'), async (req, res, next) 
       cluster: { ...cluster, photo_url: finalPhotoUrl },
       report,
       analysis,
+      is_duplicate_merged: false,
     });
   } catch (err) {
     next(err);
@@ -195,11 +317,16 @@ router.get('/', requireAnyAuth, async (req, res, next) => {
       return res.status(500).json({ error: error.message });
     }
 
-    const clusters = (data || []).map((c) => ({
-      ...c,
-      photo_url: c.citizen_reports?.[0]?.photo_url || null,
-      latest_description: c.citizen_reports?.[0]?.description || c.ai_summary,
-    }));
+    const clusters = (data || [])
+      .map((c) => {
+        const effective = withEffectivePriority(c);
+        return {
+          ...effective,
+          photo_url: c.citizen_reports?.[0]?.photo_url || null,
+          latest_description: c.citizen_reports?.[0]?.description || c.ai_summary,
+        };
+      })
+      .sort((a, b) => b.priority_score - a.priority_score);
 
     return res.json({ complaints: clusters });
   } catch (err) {
@@ -257,11 +384,110 @@ router.get('/:id', requireAnyAuth, async (req, res, next) => {
 
     return res.json({
       complaint: {
-        ...data,
+        ...withEffectivePriority(data),
         photo_url: sortedReports[0]?.photo_url || null,
         citizen_reports: sortedReports,
         status_history: sortedHistory,
       },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const VALID_STATUSES = new Set(['Submitted', 'Under Review', 'In Progress', 'Resolved']);
+
+router.patch('/:id/status', requireOfficial, async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { status, department, estimated_resolution_days, note } = req.body || {};
+
+    if (!status || !VALID_STATUSES.has(status)) {
+      return res.status(400).json({
+        error: 'Valid status is required (Submitted, Under Review, In Progress, Resolved).',
+      });
+    }
+
+    const { data: existing, error: fetchErr } = await supabaseAdmin
+      .from('complaint_clusters')
+      .select('*')
+      .eq('id', id)
+      .single();
+
+    if (fetchErr || !existing) {
+      return res.status(404).json({ error: 'Complaint cluster not found.' });
+    }
+
+    const nextDepartment = department || existing.department;
+    const nextEta =
+      estimated_resolution_days !== undefined && estimated_resolution_days !== ''
+        ? Math.max(0, Number(estimated_resolution_days))
+        : existing.estimated_resolution_days;
+
+    const updates = {
+      status,
+      department: nextDepartment,
+      estimated_resolution_days: nextEta,
+      updated_at: new Date().toISOString(),
+      resolved_at: status === 'Resolved' ? new Date().toISOString() : null,
+    };
+
+    const { data: updated, error: updateErr } = await supabaseAdmin
+      .from('complaint_clusters')
+      .update(updates)
+      .eq('id', id)
+      .select()
+      .single();
+
+    if (updateErr) {
+      return res.status(500).json({ error: updateErr.message });
+    }
+
+    const historyNote =
+      note && String(note).trim()
+        ? String(note).trim()
+        : `Status updated to ${status} (${nextDepartment}).`;
+
+    await supabaseAdmin.from('cluster_status_history').insert({
+      cluster_id: id,
+      status,
+      note: historyNote,
+      changed_by: `Official (${req.user.id})`,
+    });
+
+    // Fan-out notifications to all distinct citizens linked to this cluster
+    const { data: linkedReports } = await supabaseAdmin
+      .from('citizen_reports')
+      .select('user_id')
+      .eq('cluster_id', id);
+
+    const distinctUserIds = Array.from(
+      new Set((linkedReports || []).map((r) => r.user_id).filter(Boolean))
+    );
+
+    if (distinctUserIds.length > 0) {
+      const notificationMessage = `Your complaint #${updated.ticket_code} is now ${status} (Assigned to ${nextDepartment}).`;
+      await supabaseAdmin.from('notifications').insert(
+        distinctUserIds.map((uid) => ({
+          user_id: uid,
+          cluster_id: id,
+          message: notificationMessage,
+        }))
+      );
+    }
+
+    const { data: fullHistory } = await supabaseAdmin
+      .from('cluster_status_history')
+      .select('id, status, note, changed_by, created_at')
+      .eq('cluster_id', id)
+      .order('created_at', { ascending: true });
+
+    return res.json({
+      complaint: {
+        ...updated,
+        status_history: fullHistory || [],
+      },
+      notifiedCitizens: distinctUserIds.length,
     });
   } catch (err) {
     next(err);

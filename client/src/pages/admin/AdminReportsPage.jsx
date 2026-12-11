@@ -2,10 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { Download, FileBarChart2, Loader2 } from 'lucide-react';
 import ShellLayout from '../../components/ShellLayout';
 import { useAuth } from '../../context/AuthContext';
+import { useToast } from '../../context/ToastContext';
 import { apiFetch } from '../../lib/api';
 
 export default function AdminReportsPage() {
   const { token } = useAuth();
+  const { showToast } = useToast();
   const [complaints, setComplaints] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('All');
@@ -71,6 +73,7 @@ export default function AdminReportsPage() {
     link.download = `davangere-civic-complaints-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     URL.revokeObjectURL(url);
+    showToast(`Exported ${filtered.length} complaint record(s) to CSV.`, 'success');
   }
 
   return (
