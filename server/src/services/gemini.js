@@ -3,6 +3,88 @@ import { env } from '../config/env.js';
 
 const ai = env.GEMINI_API_KEY ? new GoogleGenAI({ apiKey: env.GEMINI_API_KEY }) : null;
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function extractErrorDetails(err) {
+  const status = err?.status || err?.statusCode || err?.error?.code || 0;
+  const msg = String(err?.message || err?.error?.message || '');
+  return { status: Number(status) || 0, msg };
+}
+
+function isNotFoundError(err) {
+  const { status, msg } = extractErrorDetails(err);
+  return status === 404 || msg.includes('NOT_FOUND') || msg.includes('"code":404');
+}
+
+function isTransientError(err) {
+  const { status, msg } = extractErrorDetails(err);
+  if (status === 503 || status === 429) return true;
+  const upper = msg.toUpperCase();
+  return (
+    upper.includes('UNAVAILABLE') ||
+    upper.includes('RESOURCE_EXHAUSTED') ||
+    upper.includes('503') ||
+    upper.includes('429') ||
+    upper.includes('TIMEOUT') ||
+    upper.includes('ETIMEDOUT') ||
+    upper.includes('ECONNRESET') ||
+    upper.includes('FETCH FAILED')
+  );
+}
+
+async function generateWithFallback({ contents, config }) {
+  if (!ai) {
+    throw new Error('GEMINI_API_KEY is not configured on the server.');
+  }
+
+  const models = env.GEMINI_FALLBACK_MODELS?.length
+    ? env.GEMINI_FALLBACK_MODELS
+    : [env.GEMINI_MODEL || 'gemini-3.5-flash-lite'];
+
+  let lastError = null;
+
+  for (let i = 0; i < models.length; i += 1) {
+    const model = models[i];
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents,
+        config,
+      });
+      console.log(`[gemini] Success using model: ${model}`);
+      return { response, model_used: model };
+    } catch (err) {
+      lastError = err;
+      const { status, msg } = extractErrorDetails(err);
+
+      if (isNotFoundError(err)) {
+        console.warn(`[gemini] Model ${model} returned 404/NOT_FOUND, skipping to next fallback.`);
+        continue;
+      }
+
+      if (isTransientError(err)) {
+        console.warn(
+          `[gemini] Transient error on ${model} (status=${status || 'unknown'}): ${msg}. Waiting 600ms before trying next model...`
+        );
+        if (i < models.length - 1) {
+          await sleep(600);
+        }
+        continue;
+      }
+
+      // Non-transient error (e.g. invalid API key 401/403 or malformed request)
+      throw err;
+    }
+  }
+
+  const finalErr = new Error(
+    'AI service is temporarily busy across backup models. Please retry in a few seconds.'
+  );
+  finalErr.status = 503;
+  finalErr.cause = lastError;
+  throw finalErr;
+}
+
 const complaintAnalysisSchema = {
   type: Type.OBJECT,
   properties: {
@@ -87,8 +169,7 @@ export async function analyzeComplaint({ description, imageBuffer, mimeType, are
     },
   ];
 
-  const response = await ai.models.generateContent({
-    model: env.GEMINI_MODEL,
+  const { response, model_used } = await generateWithFallback({
     contents,
     config: {
       responseMimeType: 'application/json',
@@ -104,6 +185,7 @@ export async function analyzeComplaint({ description, imageBuffer, mimeType, are
 
   const parsed = JSON.parse(rawText);
   parsed.severity_score = Math.max(1, Math.min(10, Number(parsed.severity_score) || 5));
+  parsed.model_used = model_used;
   return parsed;
 }
 
@@ -160,8 +242,7 @@ export async function verifyDuplicateIssue({ newDescription, newSummary, candida
     candidateList,
   ].join('\n');
 
-  const response = await ai.models.generateContent({
-    model: env.GEMINI_MODEL,
+  const { response, model_used } = await generateWithFallback({
     contents: [{ text: prompt }],
     config: {
       responseMimeType: 'application/json',
@@ -172,7 +253,15 @@ export async function verifyDuplicateIssue({ newDescription, newSummary, candida
 
   const rawText = response.text;
   if (!rawText) {
-    return { is_duplicate: false, matched_cluster_id: null, confidence: 0, reason: 'Empty AI response.' };
+    return {
+      is_duplicate: false,
+      matched_cluster_id: null,
+      confidence: 0,
+      reason: 'Empty AI response.',
+      model_used,
+    };
   }
-  return JSON.parse(rawText);
+  const parsed = JSON.parse(rawText);
+  parsed.model_used = model_used;
+  return parsed;
 }
