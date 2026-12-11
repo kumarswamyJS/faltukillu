@@ -60,12 +60,22 @@ router.post('/', requireCitizen, upload.single('photo'), async (req, res, next) 
       return res.status(400).json({ error: 'A complaint photo is required.' });
     }
 
-    const analysis = await analyzeComplaint({
-      description: String(description).trim(),
-      imageBuffer,
-      mimeType,
-      areaName: area_name || 'Davangere',
-    });
+    let analysis;
+    try {
+      analysis = await analyzeComplaint({
+        description: String(description).trim(),
+        imageBuffer,
+        mimeType,
+        areaName: area_name || 'Davangere',
+      });
+    } catch (aiErr) {
+      const upstreamStatus = aiErr?.status || aiErr?.statusCode || 502;
+      const upstreamMessage = aiErr?.message || 'Gemini AI classification failed.';
+      console.error('[gemini error]', upstreamStatus, upstreamMessage);
+      return res.status(upstreamStatus >= 400 && upstreamStatus < 600 ? upstreamStatus : 502).json({
+        error: `AI classification service error: ${upstreamMessage}`,
+      });
+    }
 
     if (!analysis.is_valid_civic_issue) {
       return res.status(400).json({
@@ -216,6 +226,43 @@ router.get('/my', requireCitizen, async (req, res, next) => {
     }
 
     return res.json({ reports: data || [] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:id', requireAnyAuth, async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { data, error } = await supabaseAdmin
+      .from('complaint_clusters')
+      .select(`
+        *,
+        citizen_reports(id, user_name, description, photo_url, latitude, longitude, created_at),
+        status_history:cluster_status_history(id, status, note, changed_by, created_at)
+      `)
+      .eq('id', id)
+      .single();
+
+    if (error || !data) {
+      return res.status(404).json({ error: 'Complaint cluster not found.' });
+    }
+
+    const sortedHistory = [...(data.status_history || [])].sort(
+      (a, b) => new Date(a.created_at) - new Date(b.created_at)
+    );
+    const sortedReports = [...(data.citizen_reports || [])].sort(
+      (a, b) => new Date(b.created_at) - new Date(a.created_at)
+    );
+
+    return res.json({
+      complaint: {
+        ...data,
+        photo_url: sortedReports[0]?.photo_url || null,
+        citizen_reports: sortedReports,
+        status_history: sortedHistory,
+      },
+    });
   } catch (err) {
     next(err);
   }

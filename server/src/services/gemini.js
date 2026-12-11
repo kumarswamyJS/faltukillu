@@ -88,7 +88,7 @@ export async function analyzeComplaint({ description, imageBuffer, mimeType, are
   ];
 
   const response = await ai.models.generateContent({
-    model: 'gemini-2.5-flash',
+    model: env.GEMINI_MODEL,
     contents,
     config: {
       responseMimeType: 'application/json',

@@ -2,8 +2,13 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import LoginPage from './pages/LoginPage';
-import CitizenDashboard from './pages/CitizenDashboard';
 import OfficialDashboard from './pages/OfficialDashboard';
+import CitizenOverviewPage from './pages/citizen/CitizenOverviewPage';
+import CitizenReportPage from './pages/citizen/CitizenReportPage';
+import CitizenComplaintsPage from './pages/citizen/CitizenComplaintsPage';
+import CitizenAnalyticsPage from './pages/citizen/CitizenAnalyticsPage';
+import CitizenNotificationsPage from './pages/citizen/CitizenNotificationsPage';
+import CitizenProfilePage from './pages/citizen/CitizenProfilePage';
 
 function AppRoutes() {
   const { user, loading } = useAuth();
@@ -25,13 +30,25 @@ function AppRoutes() {
     );
   }
 
+  if (user.role === 'official') {
+    return (
+      <Routes>
+        <Route path="/" element={<OfficialDashboard />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    );
+  }
+
   return (
     <Routes>
-      <Route
-        path="/"
-        element={user.role === 'official' ? <OfficialDashboard /> : <CitizenDashboard />}
-      />
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="/citizen/dashboard" element={<CitizenOverviewPage />} />
+      <Route path="/citizen/report" element={<CitizenReportPage />} />
+      <Route path="/citizen/my-complaints" element={<CitizenComplaintsPage mode="list" />} />
+      <Route path="/citizen/track" element={<CitizenComplaintsPage mode="track" />} />
+      <Route path="/citizen/analytics" element={<CitizenAnalyticsPage />} />
+      <Route path="/citizen/notifications" element={<CitizenNotificationsPage />} />
+      <Route path="/citizen/profile" element={<CitizenProfilePage />} />
+      <Route path="*" element={<Navigate to="/citizen/dashboard" replace />} />
     </Routes>
   );
 }

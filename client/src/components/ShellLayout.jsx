@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
   ChevronDown,
@@ -20,28 +21,28 @@ import {
   Leaf,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { subscribeColdStart } from '../lib/api';
+import { apiFetch, subscribeColdStart } from '../lib/api';
 import { DavangereCrest } from './CivicArtwork';
 
 const CITIZEN_NAV = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'report', label: 'Report Complaint', icon: FilePlus2 },
-  { id: 'my-complaints', label: 'My Complaints', icon: ListChecks },
-  { id: 'track', label: 'Track Status', icon: Search, stage2: true },
-  { id: 'analytics', label: 'View Analytics', icon: TrendingUp, stage2: true },
-  { id: 'notifications', label: 'Notifications', icon: Bell, stage2: true },
-  { id: 'profile', label: 'Profile', icon: User, stage2: true },
+  { id: 'dashboard', path: '/citizen/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'report', path: '/citizen/report', label: 'Report Complaint', icon: FilePlus2 },
+  { id: 'my-complaints', path: '/citizen/my-complaints', label: 'My Complaints', icon: ListChecks },
+  { id: 'track', path: '/citizen/track', label: 'Track Status', icon: Search },
+  { id: 'analytics', path: '/citizen/analytics', label: 'View Analytics', icon: TrendingUp },
+  { id: 'notifications', path: '/citizen/notifications', label: 'Notifications', icon: Bell },
+  { id: 'profile', path: '/citizen/profile', label: 'Profile', icon: User },
 ];
 
 const OFFICIAL_NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'manage', label: 'Manage Complaints', icon: ListChecks },
-  { id: 'map', label: 'Map & Analytics', icon: MapPin, stage2: true },
-  { id: 'hotspots', label: 'Hotspot Analysis', icon: Flame, stage2: true },
-  { id: 'departments', label: 'Departments', icon: Building2, stage2: true },
-  { id: 'users', label: 'Users', icon: Users, stage2: true },
-  { id: 'reports', label: 'Reports', icon: FileBarChart2, stage2: true },
-  { id: 'settings', label: 'Settings', icon: Settings, stage2: true },
+  { id: 'map', label: 'Map & Analytics', icon: MapPin, stage3: true },
+  { id: 'hotspots', label: 'Hotspot Analysis', icon: Flame, stage3: true },
+  { id: 'departments', label: 'Departments', icon: Building2, stage3: true },
+  { id: 'users', label: 'Users', icon: Users, stage3: true },
+  { id: 'reports', label: 'Reports', icon: FileBarChart2, stage3: true },
+  { id: 'settings', label: 'Settings', icon: Settings, stage3: true },
 ];
 
 export default function ShellLayout({
@@ -49,14 +50,19 @@ export default function ShellLayout({
   onSelectTab,
   searchQuery,
   onSearchChange,
+  unreadCount: propUnreadCount,
   children,
 }) {
-  const { user, logout } = useAuth();
+  const { user, token, logout } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [coldStarting, setColdStarting] = useState(false);
   const [now, setNow] = useState(new Date());
+  const [fetchedUnread, setFetchedUnread] = useState(0);
 
   const isOfficial = user?.role === 'official';
   const navItems = isOfficial ? OFFICIAL_NAV : CITIZEN_NAV;
+  const unreadCount = propUnreadCount !== undefined ? propUnreadCount : fetchedUnread;
 
   useEffect(() => {
     const unsub = subscribeColdStart(setColdStarting);
@@ -68,10 +74,33 @@ export default function ShellLayout({
     return () => clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    if (isOfficial || !token || propUnreadCount !== undefined) return;
+    let active = true;
+    apiFetch('/api/notifications', { token })
+      .then((res) => {
+        if (active) setFetchedUnread(res.unreadCount || 0);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOfficial, token, propUnreadCount, location.pathname]);
+
+  function handleNavClick(item) {
+    if (isOfficial) {
+      if (!item.stage3) onSelectTab?.(item.id);
+      return;
+    }
+    if (item.path) {
+      navigate(item.path);
+    }
+  }
+
   return (
     <div className="min-h-screen flex bg-[#f3f7f9] text-slate-800">
       {/* Left Dark-Teal Sidebar */}
-      <aside className="w-64 shrink-0 bg-[#052c36] text-white flex flex-col justify-between hidden lg:flex">
+      <aside className="w-64 shrink-0 bg-[#052c36] text-white flex-col justify-between hidden lg:flex">
         <div>
           <div className="px-6 pt-6 pb-4 flex flex-col items-center border-b border-white/10">
             <DavangereCrest className="w-28 h-14 mb-2" />
@@ -82,18 +111,21 @@ export default function ShellLayout({
           <nav className="px-3 py-4 space-y-1">
             {navItems.map((item) => {
               const Icon = item.icon;
-              const isActive = activeTab === item.id;
+              const isActive = isOfficial
+                ? activeTab === item.id
+                : location.pathname === item.path;
+              const disabled = isOfficial && item.stage3;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  disabled={item.stage2}
-                  onClick={() => !item.stage2 && onSelectTab?.(item.id)}
-                  title={item.stage2 ? 'Coming in Stage 2–3' : item.label}
+                  disabled={disabled}
+                  onClick={() => handleNavClick(item)}
+                  title={disabled ? 'Coming in Stage 3' : item.label}
                   className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
                     isActive
                       ? 'bg-[#0f7686] text-white shadow-sm'
-                      : item.stage2
+                      : disabled
                       ? 'text-teal-100/45 cursor-not-allowed'
                       : 'text-teal-100/85 hover:bg-[#083844] hover:text-white'
                   }`}
@@ -102,7 +134,12 @@ export default function ShellLayout({
                     <Icon className="w-4 h-4 shrink-0" />
                     <span>{item.label}</span>
                   </span>
-                  {item.stage2 && (
+                  {item.id === 'notifications' && unreadCount > 0 && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-500 text-white">
+                      {unreadCount}
+                    </span>
+                  )}
+                  {disabled && (
                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-teal-200">
                       Soon
                     </span>
@@ -191,10 +228,16 @@ export default function ShellLayout({
           <div className="flex items-center gap-3">
             <button
               type="button"
+              onClick={() => !isOfficial && navigate('/citizen/notifications')}
               className="relative p-2 rounded-full hover:bg-slate-100 text-slate-600"
               title="Notifications"
             >
               <Bell className="w-5 h-5" />
+              {unreadCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
+                  {unreadCount}
+                </span>
+              )}
             </button>
 
             <div className="flex items-center gap-2.5 pl-2 border-l border-slate-200">
@@ -228,6 +271,27 @@ export default function ShellLayout({
             </div>
           </div>
         </header>
+
+        {/* Mobile Citizen Nav Bar */}
+        {!isOfficial && (
+          <div className="lg:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center gap-1.5 overflow-x-auto">
+            {CITIZEN_NAV.map((item) => {
+              const active = location.pathname === item.path;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigate(item.path)}
+                  className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium ${
+                    active ? 'bg-[#0f7686] text-white' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Render Cold-Start Wake-Up Banner */}
         {coldStarting && (
